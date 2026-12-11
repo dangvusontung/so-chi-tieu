@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#087a61">
+  <title>Sổ Nhỏ · Quản lý thu chi</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header><div class="wrap topbar">
+    <a href="#overview" class="brand"><img width="38" height="38" alt="" src="/icon.svg">Sổ Nhỏ</a>
+    <nav aria-label="Trang chính">
+      <a href="#overview" data-icon="grid">Tổng quan</a>
+      <a href="#transactions" data-icon="list">Giao dịch</a>
+      <a href="#reports" data-icon="chart">Báo cáo</a>
+    </nav>
+    <button class="export outline" id="export" data-icon="download" title="Xuất các giao dịch đang xem ra CSV">Xuất CSV</button>
+  </div></header>
+  <main class="wrap">
+    <div class="pagehead">
+      <h1 id="heading">Tổng quan</h1>
+      <div class="toolbar">
+        <div class="month-control">
+          <button id="prev" aria-label="Tháng trước" data-icon="left"></button>
+          <button id="month" aria-haspopup="dialog" data-icon="calendar">Chọn tháng</button>
+          <button id="next" aria-label="Tháng sau" data-icon="right"></button>
+        </div>
+        <button class="primary" id="new" data-icon="plus">Thêm giao dịch</button>
+      </div>
+    </div>
+    <div id="load-error" class="panel" role="alert" hidden>Không thể đọc sổ thu chi. <button id="retry">Thử lại</button></div>
+    <div id="content" hidden>
+      <section id="metrics" class="metrics" aria-label="Tổng kết tháng"></section>
+      <div id="charts" class="charts">
+        <section class="panel chart">
+          <div class="panelhead"><h2 id="flow-title">Dòng tiền</h2>
+            <select id="duration" aria-label="Khoảng thời gian xem dòng tiền">
+              <option value="6">6 tháng qua</option><option value="3">3 tháng qua</option><option value="12">12 tháng qua</option>
+            </select>
+          </div>
+          <div class="key"><span><i class="dot in"></i>Thu nhập</span><span><i class="dot out"></i>Chi tiêu</span></div>
+          <div id="bars"></div>
+        </section>
+        <section class="panel chart">
+          <div class="panelhead"><h2>Chi tiêu theo danh mục</h2></div>
+          <div id="donut"></div>
+        </section>
+      </div>
+      <section class="panel" id="entries">
+        <div class="panelhead">
+          <h2 id="list-title">Giao dịch gần đây</h2>
+          <a id="see-all" href="#transactions">Xem tất cả<span data-icon="right"></span></a>
+        </div>
+        <div id="filters" hidden>
+          <label class="search"><span data-icon="search"></span><input type="search" aria-label="Tìm giao dịch" id="search" placeholder="Tìm tên hoặc ghi chú…"></label>
+          <select id="filter-kind" aria-label="Loại giao dịch"><option value="">Tất cả loại</option><option value="expense">Khoản chi</option><option value="income">Khoản thu</option></select>
+          <select id="filter-category" aria-label="Lọc theo danh mục"></select>
+        </div>
+        <div id="rows"></div>
+        <div id="pages" hidden></div>
+      </section>
+      <section id="details" class="panel" hidden></section>
+    </div>
+    <noscript>Vui lòng bật JavaScript để sử dụng Sổ Nhỏ.</noscript>
+  </main>
+  <dialog id="picker" aria-labelledby="year">
+    <div class="panelhead"><button data-icon="left" id="year-back" aria-label="Năm trước"></button><h2 id="year"></h2><button data-icon="right" id="year-forward" aria-label="Năm sau"></button></div>
+    <div id="months"></div>
+    <div class="actions"><button data-close>Đóng</button><button class="outline" id="current">Tháng này</button></div>
+  </dialog>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <div class="panelhead"><h2 id="editor-title">Thêm giao dịch</h2><button data-close data-icon="close" aria-label="Đóng"></button></div>
+    <form id="entry-form">
+      <div class="segmented">
+        <label><input type="radio" name="kind" value="expense" checked><span data-icon="up">Khoản chi</span></label>
+        <label><input type="radio" name="kind" value="income"><span data-icon="down">Khoản thu</span></label>
+      </div>
+      <label>Số tiền (đ)<input id="amount" type="text" required inputmode="numeric" autofocus autocomplete="off" placeholder="0" maxlength="16"></label>
+      <label>Tên giao dịch<input id="title" type="text" required maxlength="100" placeholder="Ví dụ: Bữa trưa"></label>
+      <div class="pair"><label>Danh mục<select id="category"></select></label>
+      <label>Ngày giao dịch<input id="date" required type="date" min="1900-01-01" max="2099-12-31"></label></div>
+      <label>Ghi chú (tùy chọn)<textarea rows="2" id="note" maxlength="300" placeholder="Thêm thông tin về giao dịch"></textarea></label>
+      <p class="error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="button" class="danger-link" id="remove" data-icon="trash">Xóa</button>
+        <button type="button" class="outline" data-close>Hủy</button>
+        <button class="primary" id="save">Lưu giao dịch</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="confirmation" aria-labelledby="confirm-title">
+    <h2 id="confirm-title">Xóa giao dịch?</h2>
+    <p id="remove-text"></p>
+    <p class="error" role="alert" hidden></p>
+    <div class="actions"><button data-close class="outline">Hủy</button><button class="danger" id="confirm">Xóa giao dịch</button></div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
