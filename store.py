@@ -97,6 +97,15 @@ def initialize(path: str | Path, *, seed: bool = True) -> None:
     with closing(sqlite3.connect(path)) as db, db:
         # Tạo bảng, chỉ mục và dữ liệu mẫu cùng lúc. Sổ đã xóa hết vẫn là sổ cũ.
         db.execute("BEGIN IMMEDIATE")
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS monthly_budgets (
+                month TEXT NOT NULL,
+                category TEXT NOT NULL,
+                limit_amount INTEGER NOT NULL CHECK(typeof(limit_amount) = 'integer'
+                    AND limit_amount BETWEEN 0 AND 999999999999),
+                PRIMARY KEY (month, category)
+            )
+        """)
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='transactions'").fetchone():
             return
         db.execute("""
@@ -145,3 +154,48 @@ def delete(path: str | Path, transaction_id: int) -> None:
     with closing(sqlite3.connect(path)) as db, db:
         if not db.execute("DELETE FROM transactions WHERE id=?", (transaction_id,)).rowcount:
             raise LookupError("Không tìm thấy giao dịch.")
+
+
+def validate_month(month: str) -> str:
+    if not isinstance(month, str) or not re.fullmatch(r"(?:19|20)[0-9]{2}-(?:0[1-9]|1[0-2])", month):
+        raise ValueError("Tháng phải có dạng YYYY-MM, trong khoảng năm 1900–2099.")
+    return month
+
+
+def list_budgets(path: str | Path, month: str) -> list[dict]:
+    month = validate_month(month)
+    year, number = map(int, month.split("-"))
+    next_month = f"{year + (number == 12):04d}-{number % 12 + 1:02d}"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("BEGIN")
+        limits = dict(db.execute(
+            "SELECT category, limit_amount FROM monthly_budgets WHERE month=?", (month,),
+        ))
+        totals = dict(db.execute("""
+            SELECT category, SUM(amount)
+            FROM transactions
+            WHERE kind='expense' AND date>=? AND date<?
+            GROUP BY category
+        """, (month + "-01", next_month + "-01")))
+    return [{"category": category, "limit": limits.get(category), "spent": totals.get(category, 0)}
+            for category in CATEGORIES["expense"]]
+
+
+def set_budget(path: str | Path, data: dict) -> dict:
+    if not isinstance(data, dict) or data.keys() != {"month", "category", "limit"}:
+        raise ValueError("Ngân sách phải gồm tháng, danh mục và hạn mức.")
+    month = validate_month(data["month"])
+    category, limit = data["category"], data["limit"]
+    if category not in CATEGORIES["expense"]:
+        raise ValueError("Hãy chọn một danh mục chi.")
+    if limit is not None and (type(limit) is not int or not 0 <= limit <= MAX_AMOUNT):
+        raise ValueError("Hạn mức phải là số nguyên từ 0 đến 999.999.999.999 đồng hoặc để trống.")
+    with closing(sqlite3.connect(path)) as db, db:
+        if limit is None:
+            db.execute("DELETE FROM monthly_budgets WHERE month=? AND category=?", (month, category))
+        else:
+            db.execute("""
+                INSERT INTO monthly_budgets (month, category, limit_amount) VALUES (?, ?, ?)
+                ON CONFLICT (month, category) DO UPDATE SET limit_amount=excluded.limit_amount
+            """, (month, category, limit))
+    return {"month": month, "category": category, "limit": limit}

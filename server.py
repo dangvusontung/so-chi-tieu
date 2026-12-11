@@ -6,11 +6,13 @@ import re
 import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 
 import store
 
 ROOT = Path(__file__).resolve().parent
 API = "/api/transactions"
+BUDGETS = "/api/budgets"
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
@@ -73,12 +75,20 @@ class Handler(BaseHTTPRequestHandler):
         return (len(hosts) == 1 and hosts[0] in allowed
                 and (not origins or origins == [f"http://{hosts[0]}"]))
 
-    def _get(self, path: str) -> None:
+    def _get(self, path: str, query: str) -> None:
         if path == API:
             self._json(200, {
                 "transactions": store.list_transactions(self.server.db_path),
                 "today": store.today().isoformat(),
             })
+        elif path == BUDGETS:
+            try:
+                params = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)
+            except ValueError:
+                params = {}
+            if set(params) != {"month"} or len(params["month"]) != 1:
+                raise ValueError("Cần cung cấp đúng một tham số tháng YYYY-MM.")
+            self._json(200, {"budgets": store.list_budgets(self.server.db_path, params["month"][0])})
         elif path in ASSETS:
             name, mime = ASSETS[path]
             try:
@@ -90,14 +100,21 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._error(404, "Không tìm thấy địa chỉ.")
 
-    def _write(self, path: str) -> None:
+    def _write(self, path: str, query: str) -> None:
         item = re.fullmatch(r"/api/transactions/([1-9][0-9]{0,18})", path)
-        if path != API and not item:
-            self._error(404, "Không tìm thấy địa chỉ.")
-            return
-        if (self.command == "POST") != (path == API):
-            self._error(405, "Phương thức không phù hợp với địa chỉ này.")
-            return
+        if path == BUDGETS:
+            if self.command != "PUT":
+                self._error(405, "Phương thức không phù hợp với địa chỉ này.")
+                return
+            if query:
+                raise ValueError("Gửi tháng trong phần dữ liệu ngân sách.")
+        else:
+            if path != API and not item:
+                self._error(404, "Không tìm thấy địa chỉ.")
+                return
+            if (self.command == "POST") != (path == API):
+                self._error(405, "Phương thức không phù hợp với địa chỉ này.")
+                return
         if (len(self.headers.get_all("Content-Type", [])) != 1
                 or self.headers.get_content_type() != "application/json"):
             self._error(415, "Cần gửi dữ liệu dưới dạng application/json.")
@@ -119,6 +136,9 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError):
             self._error(400, "Dữ liệu JSON không hợp lệ.")
             return
+        if path == BUDGETS:
+            self._json(200, {"budget": store.set_budget(self.server.db_path, data)})
+            return
         record_id = int(item[1]) if item else None
         if record_id is not None and record_id > 2**63 - 1:
             self._error(404, "Không tìm thấy giao dịch.")
@@ -138,11 +158,11 @@ class Handler(BaseHTTPRequestHandler):
             if not self._local_request():
                 self._error(403, "Chỉ chấp nhận yêu cầu từ ứng dụng trên máy này.")
                 return
-            path = self.path.partition("?")[0]
+            path, _, query = self.path.partition("?")
             if self.command in ("GET", "HEAD"):
-                self._get(path)
+                self._get(path, query)
             else:
-                self._write(path)
+                self._write(path, query)
         except ValueError as exc:
             self._error(400, str(exc))
         except LookupError as exc:
