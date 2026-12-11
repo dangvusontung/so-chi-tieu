@@ -204,3 +204,9 @@ textarea{resize:vertical}
   .toolbar{flex-wrap:wrap}.panelhead{flex-wrap:wrap}.metric:not(.balance){padding:10px}
   .pair{grid-template-columns:1fr}.legend button{gap:4px}
 }
+
+#budgets{margin-top:20px}
+#budget-month{font-size:14px;color:var(--muted)}
+#budget-status:empty{display:none}
+#budget-rows button{white-space:nowrap}
+.budget-warning{color:#b83221;font-weight:650}

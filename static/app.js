@@ -47,6 +47,7 @@ function offset(m,step) {
   return new Date(Date.UTC(year, month-1+step, 1)).toISOString().slice(0,7);
 }
 let all = [], today, month, year, view, editing, busy=false, page=0, toastTimer;
+let budgetView = 0, budgetEditing, budgetBusy = false;
 const monthRows = m => all.filter(t=>t.date.startsWith(m));
 const totals = rows => [sum(byKind(rows,'income')), sum(byKind(rows,'expense'))];
 function splitExpenses(rows) {
@@ -61,17 +62,100 @@ function notify(msg) {
   $('toast').hidden = false;
   toastTimer = setTimeout(()=>$('toast').hidden=true,3000);
 }
-async function api(path='',method='GET',data) {
+async function requestJSON(url, method='GET', data) {
   const options = {method, cache:'no-store'};
   if(data) {
     options.headers = {'Content-Type':'application/json'};
     options.body = JSON.stringify(data);
   }
-  const response = await fetch('/api/transactions'+path,options);
+  const response = await fetch(url,options);
   const body = await response.json();
   if(!response.ok) throw new Error(body.error||'Không thể cập nhật. Hãy thử lại.');
   return body;
 }
+const api = (path='', method='GET', data) => requestJSON('/api/transactions'+path, method, data);
+
+function showBudgets(budgets, selectedMonth) {
+  const rows = budgets.map(budget => {
+    const row = document.createElement('tr');
+    const name = document.createElement('th');
+    const category = categories[budget.category][0];
+    name.scope = 'row';
+    name.textContent = category;
+    row.append(name);
+    row.insertCell().textContent = money(budget.spent);
+    row.insertCell().textContent = budget.limit === null ? 'Chưa đặt' : money(budget.limit);
+    const status = row.insertCell();
+    if (budget.limit !== null && budget.spent > budget.limit) {
+      status.textContent = 'Vượt ' + money(budget.spent - budget.limit);
+      status.className = 'budget-warning';
+    } else if (budget.limit !== null) {
+      status.textContent = budget.spent === budget.limit ? 'Đúng hạn mức' : 'Còn ' + money(budget.limit - budget.spent);
+    } else {
+      status.textContent = '—';
+    }
+    const button = document.createElement('button');
+    button.className = 'outline';
+    button.type = 'button';
+    button.textContent = budget.limit === null ? 'Đặt hạn mức' : 'Sửa hạn mức';
+    button.setAttribute('aria-label', button.textContent + ' · ' + category);
+    button.onclick = () => editBudget(selectedMonth, budget);
+    row.insertCell().append(button);
+    return row;
+  });
+  $('budget-rows').replaceChildren(...rows);
+  $('budget-table').hidden = false;
+}
+
+async function loadBudgets() {
+  if (!month) return;
+  const selectedMonth = month;
+  const view = ++budgetView;
+  const current = () => view === budgetView && month === selectedMonth;
+  $('budget-month').textContent = monthLabel(selectedMonth);
+  $('budget-table').hidden = $('budget-retry').hidden = true;
+  $('budget-status').textContent = 'Đang đọc ngân sách…';
+  try {
+    const result = await requestJSON('/api/budgets?month=' + encodeURIComponent(selectedMonth));
+    if (!current()) return;
+    showBudgets(result.budgets, selectedMonth);
+    $('budget-status').textContent = '';
+  } catch (error) {
+    if (!current()) return;
+    $('budget-status').textContent = error instanceof TypeError ? 'Không thể đọc ngân sách.' : error.message;
+    $('budget-retry').hidden = false;
+  }
+}
+
+function editBudget(selectedMonth, budget) {
+  if (budgetBusy || selectedMonth !== month) return;
+  budgetEditing = {month:selectedMonth, category:budget.category};
+  $('budget-editor-title').textContent = categories[budget.category][0] + ' · ' + monthLabel(selectedMonth);
+  $('budget-limit').value = budget.limit ?? '';
+  $('budget-remove').hidden = budget.limit === null;
+  $('budget-error').hidden = true;
+  $('budget-editor').showModal();
+  $('budget-limit').focus();
+}
+
+async function saveBudget(remove) {
+  if (budgetBusy || !budgetEditing) return;
+  const limit = remove ? null : Number($('budget-limit').value);
+  const error = $('budget-error');
+  error.hidden = true;
+  budgetBusy = $('budget-save').disabled = $('budget-remove').disabled = true;
+  try {
+    await requestJSON('/api/budgets', 'PUT', {...budgetEditing, limit});
+    $('budget-editor').close();
+    await loadBudgets();
+  } catch (cause) {
+    error.textContent = cause instanceof TypeError ? 'Không nhận được xác nhận. Đọc lại ngân sách trước khi thử lại.' : cause.message;
+    error.hidden = false;
+  } finally {
+    budgetBusy = $('budget-save').disabled = $('budget-remove').disabled = false;
+  }
+}
+
 async function load() {
   try {
     const data = await api();
@@ -81,6 +165,7 @@ async function load() {
     $('load-error').hidden=true;
     $('content').hidden=false;
     render();
+    await loadBudgets();
   } catch {
     $('content').hidden=true;
     $('load-error').hidden=false;
@@ -228,6 +313,7 @@ function setMonth(next) {
   month=next;
   page=0;
   render();
+  loadBudgets();
 }
 function showMonths() {
   $('year').textContent=year;
@@ -329,6 +415,9 @@ $('duration').onchange=renderBars;
 $('new').onclick=()=>edit();
 $('export').onclick=exportCSV;
 $('retry').onclick=load;
+$('budget-retry').onclick=loadBudgets;
+$('budget-form').onsubmit=e=>{e.preventDefault();saveBudget(false);};
+$('budget-remove').onclick=()=>saveBudget(true);
 $('filters').oninput=e=>{
   if(e.target.id==='filter-kind')resetCategories();
   page=0;
@@ -357,7 +446,7 @@ $('remove').onclick=()=>{
 $('confirm').onclick=()=>save(true);
 document.addEventListener('click',e=>{
   const button=e.target.closest('button');
-  if(!button||busy)return;
+  if(!button||busy||budgetBusy)return;
   const {id,category,month:m,close}=button.dataset;
   if(close!==undefined)button.closest('dialog').close();
   if(m) {setMonth(m);$('picker').close();}
@@ -376,7 +465,7 @@ document.addEventListener('click',e=>{
     renderRows();
   }
 });
-document.querySelectorAll('dialog').forEach(d=>d.oncancel=e=>{if(busy)e.preventDefault();});
+document.querySelectorAll('dialog').forEach(d=>d.oncancel=e=>{if(busy||budgetBusy)e.preventDefault();});
 window.onhashchange=()=>{page=0;render();window.scrollTo(0,0);};
 clearFilters();
 load();

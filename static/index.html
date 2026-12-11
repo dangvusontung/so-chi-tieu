@@ -63,6 +63,15 @@
         <div id="pages" hidden></div>
       </section>
       <section id="details" class="panel" hidden></section>
+      <section id="budgets" class="panel" aria-labelledby="budgets-title">
+        <div class="panelhead"><h2 id="budgets-title">Ngân sách theo danh mục</h2><span id="budget-month"></span></div>
+        <p id="budget-status" role="status"></p>
+        <button id="budget-retry" class="outline" type="button" hidden>Đọc lại ngân sách</button>
+        <div class="scroll" id="budget-table" hidden><table>
+          <thead><tr><th scope="col">Danh mục</th><th scope="col">Đã chi</th><th scope="col">Hạn mức</th><th scope="col">Trạng thái</th><th scope="col">Thao tác</th></tr></thead>
+          <tbody id="budget-rows"></tbody>
+        </table></div>
+      </section>
     </div>
     <noscript>Vui lòng bật JavaScript để sử dụng Sổ Nhỏ.</noscript>
   </main>
@@ -96,6 +105,18 @@
     <p id="remove-text"></p>
     <p class="error" role="alert" hidden></p>
     <div class="actions"><button data-close class="outline">Hủy</button><button class="danger" id="confirm">Xóa giao dịch</button></div>
+  </dialog>
+  <dialog id="budget-editor" aria-labelledby="budget-editor-title">
+    <div class="panelhead"><h2 id="budget-editor-title">Hạn mức danh mục</h2><button data-close data-icon="close" aria-label="Đóng"></button></div>
+    <form id="budget-form">
+      <label>Hạn mức (đ)<input id="budget-limit" type="text" inputmode="numeric" pattern="[0-9]{1,12}" maxlength="12" required autocomplete="off"></label>
+      <p id="budget-error" class="error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="button" id="budget-remove" class="danger-link">Gỡ hạn mức</button>
+        <button type="button" class="outline" data-close>Hủy</button>
+        <button class="primary" id="budget-save">Lưu hạn mức</button>
+      </div>
+    </form>
   </dialog>
   <div id="toast" role="status" hidden></div>
 </body>

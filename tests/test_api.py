@@ -188,3 +188,71 @@ class ApiTests(unittest.TestCase):
                     self.request("PUT", INCOME, path=path, headers=headers, status=status)
                     self.request("DELETE", {}, path=path, headers=headers, status=status)
             self.assertEqual(self.rows(), original)
+
+
+    def test_monthly_budgets_follow_transaction_changes(self):
+        budgets = "/api/budgets"
+
+        def rows(month):
+            return {row["category"]: row for row in self.request(path=f"{budgets}?month={month}")["budgets"]}
+
+        def item(month, category, limit, spent):
+            self.assertEqual(rows(month)[category], {"category": category, "limit": limit, "spent": spent})
+
+        with self.running():
+            january = rows("2027-01")
+            self.assertEqual(tuple(january), store.CATEGORIES["expense"])
+            self.assertTrue(all(row["limit"] is None and row["spent"] == 0 for row in january.values()))
+            self.request("PUT", {"month": "2027-01", "category": "food", "limit": 100}, path=budgets)
+            self.request("PUT", {"month": "2027-02", "category": "food", "limit": 0}, path=budgets)
+            x = self.request("POST", dict(EXPENSE, date="2027-01-30", amount=90))["transaction"]
+            item("2027-01", "food", 100, 90)
+            y = self.request("POST", dict(EXPENSE, date="2027-01-31", amount=10))["transaction"]
+            item("2027-01", "food", 100, 100)
+            self.request("PUT", dict(EXPENSE, date="2027-01-31", amount=11), path=f"{API}/{y['id']}")
+            item("2027-01", "food", 100, 101)
+            self.request("PUT", dict(EXPENSE, date="2027-02-01", amount=90), path=f"{API}/{x['id']}")
+            item("2027-01", "food", 100, 11)
+            item("2027-02", "food", 0, 90)
+            self.request("PUT", dict(EXPENSE, date="2027-02-01", category="transport", amount=90),
+                         path=f"{API}/{x['id']}")
+            self.request("POST", dict(INCOME, date="2027-02-01"))
+            item("2027-02", "food", 0, 0)
+            item("2027-02", "transport", None, 90)
+        with self.running():
+            item("2027-01", "food", 100, 11)
+            item("2027-02", "food", 0, 0)
+            self.request("DELETE", {}, path=f"{API}/{x['id']}")
+            item("2027-02", "transport", None, 0)
+            self.request("PUT", {"month": "2027-01", "category": "food", "limit": None}, path=budgets)
+            item("2027-01", "food", None, 11)
+
+    def test_budget_request_validation_and_boundary_months(self):
+        budgets = "/api/budgets"
+        valid = {"month": "2099-12", "category": "food", "limit": 100}
+        with self.running():
+            self.request("PUT", valid, path=budgets)
+            for query in ("", "?month=", "?month=2027-1", "?month=2027-13", "?month=2100-01",
+                          "?month=2027-01&month=2027-02", "?month=2027-01&other=1"):
+                self.request(path=budgets + query, status=400)
+            for fields in ({"category": "salary"}, {"category": []}, {"month": None}, {"limit": -1},
+                           {"limit": True}, {"limit": "1"}, {"limit": 1.5}, {"limit": 10**12}, {"spent": 99}):
+                self.request("PUT", {**valid, **fields}, path=budgets, status=400)
+            self.request("PUT", valid, path=budgets, headers={"Origin": "null"}, status=403)
+            self.request("POST", valid, path=budgets, status=405)
+            self.request("POST", dict(EXPENSE, date="2099-12-31"))
+            result = self.request(path=budgets + "?month=2099-12")["budgets"]
+            self.assertEqual(result[0], {"category": "food", "limit": 100, "spent": 35_000})
+            self.assertEqual(self.request(path=budgets + "?month=1900-01")["budgets"][0]["spent"], 0)
+
+    def test_existing_ledger_gets_budget_table_without_reseeding(self):
+        import sqlite3
+
+        with self.running():
+            record = self.request("POST", EXPENSE)["transaction"]
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("DROP TABLE IF EXISTS monthly_budgets")
+        with self.running(seed=True):
+            result = self.request(path="/api/budgets?month=2024-02")["budgets"]
+            self.assertEqual(result[0], {"category": "food", "limit": None, "spent": EXPENSE["amount"]})
+            self.assertEqual(self.rows(), [record])
